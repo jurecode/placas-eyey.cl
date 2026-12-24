@@ -1,0 +1,447 @@
+/* La plantilla de Seguridad Pública de Puerto Montt.
+ *
+ * Es un apartado suelto: arma la imagen y la descarga. No guarda placas ni
+ * publica en ninguna red, y las fotos no salen del navegador. Lo único que
+ * se le pide al servidor es si la sesión vale, igual que en el editor.
+ *
+ * Las medidas son las del arte original, de 1080 x 1350. */
+
+import { dibujarFoto } from './placa.js';
+
+export const ANCHO = 1080, ALTO = 1350;
+
+const FINA = '500 {px}px "Barlow"', GRUESA = '900 {px}px "Barlow"';
+const T = {
+  x: 132, maxAncho: 830,      // el titular: dónde empieza y hasta dónde llega
+  base: 1191,                 // la línea de apoyo del último renglón
+  px: 70, renglon: 85.2 / 70, // el cuerpo, y la distancia entre renglones
+  inter: -0.033,              // el espaciado del arte, medido sobre él
+  mayuscula: 0.7,             // alto de las mayúsculas de Barlow
+  alto: 520,                  // hasta cuánto puede crecer antes de achicarse
+  arriba: 12, abajo: 15,      // el aire del recuadro
+  alMargen: 8, adentro: 14, derecha: 11, separa: 11,
+};
+const AMARILLO = '#F8E34E', TINTA = '#26388D', AZUL = '#0233DF';
+
+/* Dónde va cada foto. Se encuadran hasta donde se ven, que es donde empieza
+   el titular (VISTA); de ahí al azul liso (HASTA) siguen reflejadas. Si el
+   encuadre llegara hasta el azul, las caras quedarían detrás del texto. */
+const VISTA = 915, HASTA = 1100, CORTE = 526, MITAD = 547, FILETE = 2;
+export const DISENOS = {
+  1: [[0, 0, ANCHO, VISTA]],
+  2: [[0, 0, ANCHO / 2 - 1, VISTA], [ANCHO / 2 + 1, 0, ANCHO / 2 - 1, VISTA]],
+  3: [[0, 0, ANCHO, CORTE],
+      [0, CORTE + FILETE, MITAD, VISTA - CORTE - FILETE],
+      [MITAD + FILETE, CORTE + FILETE, ANCHO - MITAD - FILETE, VISTA - CORTE - FILETE]],
+};
+
+/* ------------------------------------------------------------------ */
+/* el dibujo                                                           */
+/* ------------------------------------------------------------------ */
+
+/* Las palabras de cada renglón escrito, con su marca. La marca sigue de un
+   renglón al otro, para poder resaltar una frase partida en dos. */
+function enPalabras(texto){
+  let marcado = false;
+  return String(texto).toUpperCase().split('\n').map((renglon) => {
+    const palabras = [];
+    let p = null;
+    for(const c of renglon){
+      if(c === '*'){ marcado = !marcado; continue; }
+      if(/\s/.test(c)){ p = null; continue; }
+      if(!p) palabras.push(p = { t: '', marcado });
+      p.t += c;
+    }
+    return palabras;
+  });
+}
+
+function acomodar(ctx, palabras, px){
+  const inter = T.inter * px, u = px / T.px;
+  const medir = (t, marcado) => {
+    ctx.font = (marcado ? GRUESA : FINA).replace('{px}', px);
+    ctx.letterSpacing = inter + 'px';
+    return ctx.measureText(t).width;
+  };
+  let x = 0;
+  const puestas = palabras.map((p, i) => {
+    const antes = palabras[i - 1];
+    if(antes){
+      if(antes.marcado === p.marcado) x += medir(' ', p.marcado);
+      else x += (p.marcado ? T.separa + T.adentro : T.derecha + T.separa) * u;
+    }
+    const puesta = { ...p, x, ancho: medir(p.t, p.marcado) };
+    x += puesta.ancho;
+    return puesta;
+  });
+  return { puestas, ancho: x };
+}
+
+function repartir(ctx, texto, px){
+  const lineas = [];
+  for(const palabras of enPalabras(texto)){
+    let linea = [];
+    for(const p of palabras){
+      if(linea.length && acomodar(ctx, [...linea, p], px).ancho > T.maxAncho){
+        lineas.push(linea);
+        linea = [];
+      }
+      linea.push(p);
+    }
+    lineas.push(linea);
+  }
+  // los renglones vacíos del final no empujan el titular hacia arriba
+  while(lineas.length && !lineas.at(-1).length) lineas.pop();
+  return lineas;
+}
+
+function dibujarTitular(ctx, texto){
+  let px = T.px, lineas;
+  for(;;){
+    lineas = repartir(ctx, texto, px);
+    const ancho = Math.max(0, ...lineas.map((l) => acomodar(ctx, l, px).ancho));
+    if((lineas.length * px * T.renglon <= T.alto && ancho <= T.maxAncho) || px <= 30) break;
+    px -= 2;
+  }
+  const u = px / T.px, salto = px * T.renglon;
+  const renglones = lineas.map((l, i) => ({
+    base: T.base - (lineas.length - 1 - i) * salto, ...acomodar(ctx, l, px),
+  }));
+
+  // un recuadro por cada tramo resaltado
+  const cajas = [];
+  renglones.forEach((r, n) => {
+    for(let i = 0; i < r.puestas.length; i++){
+      if(!r.puestas[i].marcado) continue;
+      let fin = i;
+      while(r.puestas[fin + 1]?.marcado) fin++;
+      const tinta = T.x + r.puestas[fin].x + r.puestas[fin].ancho;
+      cajas.push({ n, base: r.base, desde: T.x + r.puestas[i].x - (i ? T.adentro : T.alMargen) * u,
+                   tinta, hasta: tinta + T.derecha * u });
+      i = fin;
+    }
+  });
+  /* Dos recuadros seguidos que terminan casi a la misma altura se emparejan,
+     como en el arte: si no, queda un escalón que parece un error. */
+  for(let i = 1; i < cajas.length; i++){
+    const a = cajas[i - 1], b = cajas[i];
+    if(b.n === a.n + 1 && Math.abs(a.hasta - b.hasta) <= 14 * u){
+      a.hasta = b.hasta = Math.max(a.tinta + 2 * u, b.tinta + 2 * u, Math.min(a.hasta, b.hasta));
+    }
+  }
+  ctx.fillStyle = AMARILLO;
+  for(const c of cajas){
+    const arriba = Math.round(c.base - (T.mayuscula * T.px + T.arriba) * u);
+    ctx.fillRect(Math.round(c.desde), arriba, Math.round(c.hasta) - Math.round(c.desde),
+      Math.round(c.base + T.abajo * u) - arriba);
+  }
+
+  ctx.textBaseline = 'alphabetic';
+  ctx.letterSpacing = T.inter * px + 'px';
+  for(const r of renglones) for(const p of r.puestas){
+    ctx.font = (p.marcado ? GRUESA : FINA).replace('{px}', px);
+    ctx.fillStyle = p.marcado ? TINTA : '#fff';
+    ctx.fillText(p.t, T.x + p.x, r.base);
+  }
+}
+
+/* El ícono de Instagram no venía en la tira del pie: se dibuja. */
+function dibujarInstagram(ctx){
+  ctx.strokeStyle = ctx.fillStyle = AMARILLO;
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(517.5, 1241.5, 35, 35, 9); ctx.stroke();
+  ctx.beginPath(); ctx.arc(535, 1259, 8.5, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(545, 1249, 2, 0, Math.PI * 2); ctx.fill();
+}
+
+/* Lo último que se ve de la foto, dado vuelta hacia abajo. */
+function reflejar(ctx, x, w){
+  const alto = HASTA - VISTA;
+  ctx.save();
+  ctx.translate(0, VISTA + alto);
+  ctx.scale(1, -1);
+  ctx.drawImage(ctx.canvas, x, VISTA - alto, w, alto, x, 0, w, alto);
+  ctx.restore();
+}
+
+/* `fotos` va en el orden de DISENOS[diseno]: { img, x, y, zoom }. */
+export function dibujarSeguridad(ctx, { titulo, diseno, fotos }, arte){
+  ctx.clearRect(0, 0, ANCHO, ALTO);
+  ctx.fillStyle = AZUL;
+  ctx.fillRect(0, 0, ANCHO, ALTO);
+  ctx.fillStyle = '#16181d';   // el filete entre las fotos
+  ctx.fillRect(0, 0, ANCHO, HASTA);
+  DISENOS[diseno].forEach(([x, y, w, h], i) => {
+    const f = fotos[i];
+    if(f?.img){
+      dibujarFoto(ctx, f.img, x, y, w, h, 'cubrir', f.x, f.y, 1, f.zoom);
+      if(y + h === VISTA) reflejar(ctx, x, w);
+      return;
+    }
+    ctx.fillStyle = '#c9cfda';
+    ctx.fillRect(x, y, w, y + h === VISTA ? HASTA - y : h);
+    ctx.fillStyle = '#5d6678';
+    ctx.font = '500 30px "Barlow"';
+    ctx.letterSpacing = '0px';
+    ctx.textAlign = 'center';
+    ctx.fillText('Foto ' + (i + 1), x + w / 2, y + Math.min(h, 520) / 2);
+    ctx.textAlign = 'left';
+  });
+  ctx.drawImage(arte.fondo, 0, 0);
+  dibujarTitular(ctx, titulo);
+  ctx.letterSpacing = '0px';
+  ctx.drawImage(arte.pie, 85, 1225);
+  dibujarInstagram(ctx);
+}
+
+/* ------------------------------------------------------------------ */
+/* la página                                                           */
+/* ------------------------------------------------------------------ */
+
+const $ = (s) => document.querySelector(s);
+const lienzo = $('#lienzo');
+const ctx = lienzo.getContext('2d');
+const GUARDADO = 'seguridad_titular';
+
+const datos = {
+  titulo: 'Dirección de Seguridad\nPública refuerza\nel llamado *no usar\nfuegos artificiales.*',
+  diseno: 3, fotos: [],
+};
+let arte = null;
+
+const foto = (i) => datos.fotos[i] ||= { img: null, x: 50, y: 50, zoom: 1 };
+const lugares = () => DISENOS[datos.diseno];
+const faltan = () => lugares().map((_, i) => i).filter((i) => !foto(i).img);
+
+function decir(texto, mal = false){
+  $('#estado').textContent = texto;
+  $('#estado').classList.toggle('error', mal);
+}
+
+/* Con setTimeout y no con requestAnimationFrame, como en el editor: el otro
+   no corre con la pestaña de fondo y la vista quedaba congelada. */
+let pedido = 0;
+function pintar(){
+  if(pedido) return;
+  pedido = setTimeout(() => { pedido = 0; if(arte) dibujarSeguridad(ctx, datos, arte); }, 16);
+}
+
+const cargar = (src) => new Promise((ok, mal) => {
+  const i = new Image();
+  i.onload = () => ok(i);
+  i.onerror = () => mal(new Error('No se pudo cargar ' + src));
+  i.src = src;
+});
+
+/* Una foto de cámara tiene muchos más píxeles que la placa: se achica una
+   vez al entrar, así moverla con el dedo no se traba. */
+async function leerFoto(archivo){
+  const url = URL.createObjectURL(archivo);
+  try{
+    const img = await cargar(url);
+    const e = Math.min(1, 2600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * e));
+    c.height = Math.max(1, Math.round(img.naturalHeight * e));
+    const k = c.getContext('2d');
+    k.imageSmoothingQuality = 'high';
+    k.drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  }catch(e){
+    throw new Error(`No se pudo abrir «${archivo.name}». Probá con una foto JPG o PNG.`);
+  }finally{ URL.revokeObjectURL(url); }
+}
+
+/* Con `lugar`, la primera va ahí. Sin él, llenan los huecos en orden, y si
+   no queda ninguno reemplazan desde la primera. */
+async function ponerFotos(archivos, lugar = null){
+  const lista = [...archivos].filter((a) => a.type.startsWith('image/') || /\.(heic|heif)$/i.test(a.name));
+  if(!lista.length) return decir('Eso no es una foto.', true);
+  const n = lugares().length;
+  const destinos = lugar !== null ? [lugar]
+    : (faltan().length ? faltan() : lugares().map((_, i) => i));
+  let puestas = 0;
+  try{
+    for(const [k, i] of destinos.entries()){
+      if(!lista[k]) break;
+      const img = await leerFoto(lista[k]);
+      datos.fotos[i] = { img, x: 50, y: 50, zoom: 1 };
+      puestas++;
+    }
+    const sobran = lista.length - puestas;
+    decir(sobran > 0 ? `Este diseño lleva ${n} foto${n > 1 ? 's' : ''}: ${sobran} no entr${sobran > 1 ? 'aron' : 'ó'}.` : '');
+  }catch(e){ decir(e.message, true); }
+  pintarFotos();
+  pintar();
+}
+
+function pintarFotos(){
+  document.querySelectorAll('[data-diseno]').forEach((b) =>
+    b.setAttribute('aria-pressed', String(Number(b.dataset.diseno) === datos.diseno)));
+  $('#fotos').replaceChildren(...lugares().map((_, i) => {
+    const f = foto(i);
+    const caja = document.createElement('div');
+    caja.className = 'foto';
+    caja.innerHTML = `
+      <canvas width="112" height="112"></canvas>
+      <div>
+        <div class="foto__fila"><b>Foto ${i + 1}</b><button type="button">${f.img ? 'Cambiar…' : 'Elegir…'}</button></div>
+        <label ${f.img ? '' : 'hidden'}>Acercar
+          <input type="range" min="1" max="4" step="0.01" value="${f.zoom}" data-zoom="${i}"></label>
+      </div>`;
+    if(f.img) dibujarFoto(caja.querySelector('canvas').getContext('2d'), f.img, 0, 0, 112, 112, 'cubrir', 50, 50, 1);
+    caja.querySelector('button').onclick = () => elegir(i);
+    caja.querySelector('input').oninput = (ev) => { f.zoom = Number(ev.target.value); pintar(); };
+    return caja;
+  }));
+  const falta = faltan();
+  $('#descargar').disabled = $('#descargar_jpg').disabled = !!falta.length;
+  $('#falta').textContent = falta.length
+    ? `Falta${falta.length > 1 ? 'n las fotos ' : ' la foto '}${falta.map((i) => i + 1).join(' y ')}.` : '';
+}
+
+let lugarElegido = null;
+function elegir(lugar){
+  lugarElegido = lugar;
+  $('#archivo').multiple = lugar === null;
+  $('#archivo').click();
+}
+
+/* ---------- mover las fotos sobre la placa ---------- */
+
+function enLienzo(ev){
+  const r = lienzo.getBoundingClientRect();
+  return [(ev.clientX - r.left) * ANCHO / r.width, (ev.clientY - r.top) * ALTO / r.height];
+}
+function fotoEn(px, py){
+  const i = lugares().findIndex(([x, y, w, h]) => px >= x && px < x + w && py >= y && py < y + h);
+  return i >= 0 ? i : null;
+}
+
+let agarre = null;
+lienzo.addEventListener('pointerdown', (ev) => {
+  const [x, y] = enLienzo(ev);
+  const i = fotoEn(x, y);
+  if(i === null) return;
+  if(!foto(i).img) return elegir(i);
+  agarre = { i, x, y };
+  try{ lienzo.setPointerCapture(ev.pointerId); }catch(e){}
+});
+lienzo.addEventListener('pointermove', (ev) => {
+  if(!agarre) return;
+  const [x, y] = enLienzo(ev);
+  mover(agarre.i, x - agarre.x, y - agarre.y);
+  agarre.x = x; agarre.y = y;
+});
+for(const fin of ['pointerup', 'pointercancel']) lienzo.addEventListener(fin, () => { agarre = null; });
+
+/* Lo que sobra de la foto se reparte de 0 a 100, igual que en el editor. */
+function mover(i, dx, dy){
+  const f = foto(i), [, , w, h] = lugares()[i];
+  const e = Math.max(w / f.img.width, h / f.img.height) * f.zoom;
+  const tope = (v) => Math.min(100, Math.max(0, v));
+  const sobraX = f.img.width * e - w, sobraY = f.img.height * e - h;
+  if(sobraX > 0.5) f.x = tope(f.x - dx * 100 / sobraX);
+  if(sobraY > 0.5) f.y = tope(f.y - dy * 100 / sobraY);
+  pintar();
+}
+
+/* Pellizcar en el trackpad (o Ctrl + rueda) acerca; la rueda sola baja la
+   página, como en cualquier lado. */
+lienzo.addEventListener('wheel', (ev) => {
+  if(!ev.ctrlKey) return;
+  const i = fotoEn(...enLienzo(ev));
+  if(i === null || !foto(i).img) return;
+  ev.preventDefault();
+  foto(i).zoom = Math.min(4, Math.max(1, foto(i).zoom * Math.exp(-ev.deltaY * 0.01)));
+  const barra = $(`[data-zoom="${i}"]`);
+  if(barra) barra.value = foto(i).zoom;
+  pintar();
+}, { passive: false });
+
+/* ---------- controles ---------- */
+
+document.querySelectorAll('[data-diseno]').forEach((b) => {
+  b.onclick = () => { datos.diseno = Number(b.dataset.diseno); decir(''); pintarFotos(); pintar(); };
+});
+$('#elegir').onclick = () => elegir(null);
+$('#archivo').onchange = async (ev) => {
+  const archivos = [...ev.target.files];
+  ev.target.value = '';
+  if(archivos.length) await ponerFotos(archivos, lugarElegido);
+};
+document.addEventListener('dragover', (ev) => ev.preventDefault());
+document.addEventListener('drop', (ev) => {
+  ev.preventDefault();
+  if(!ev.dataTransfer.files.length) return;
+  ponerFotos(ev.dataTransfer.files, ev.target === lienzo && ev.dataTransfer.files.length === 1
+    ? fotoEn(...enLienzo(ev)) : null);
+});
+
+const campo = $('#titulo');
+function escribir(){
+  datos.titulo = campo.value;
+  try{ localStorage.setItem(GUARDADO, campo.value); }catch(e){}
+  pintar();
+}
+campo.oninput = escribir;
+$('#resaltar').onclick = () => {
+  let a = campo.selectionStart, b = campo.selectionEnd;
+  const v = campo.value;
+  while(a < b && /\s/.test(v[a])) a++;
+  while(b > a && /\s/.test(v[b - 1])) b--;
+  if(a === b){ decir('Seleccioná en el titular lo que querés resaltar.', true); return campo.focus(); }
+  const elegido = v.slice(a, b);
+  // si ya estaba resaltado, se le saca
+  const adentro = v[a - 1] === '*' && v[b] === '*';
+  if(adentro){ a--; b++; }
+  const nuevo = adentro || elegido.includes('*') ? elegido.replaceAll('*', '') : `*${elegido}*`;
+  campo.setRangeText(nuevo, a, b, 'select');
+  decir('');
+  escribir();
+  campo.focus();
+};
+
+async function descargar(tipo, extension){
+  dibujarSeguridad(ctx, datos, arte);
+  const blob = await new Promise((r) => lienzo.toBlob(r, tipo, 0.95));
+  if(!blob) return decir('No se pudo generar la imagen. Probá de nuevo.', true);
+  const nombre = datos.titulo.replaceAll('*', '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-|-$/g, '') || 'placa';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `seguridad-publica-${nombre}.${extension}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  decir('Imagen descargada.');
+}
+$('#descargar').onclick = () => descargar('image/png', 'png');
+$('#descargar_jpg').onclick = () => descargar('image/jpeg', 'jpg');
+
+/* ---------- arranque ---------- */
+
+(async () => {
+  try{
+    // la misma sesión del editor: sin ella, a entrar por la portada
+    const clave = localStorage.getItem('clave_publicar') || '';
+    if(!clave) return location.replace('index.php');
+    const r = await fetch('api/sesion.php', { headers: { 'x-clave': clave } });
+    if(r.status === 401) return location.replace('index.php');
+    if(!r.ok) throw new Error(`El servidor contestó ${r.status}. Probá de nuevo en un rato.`);
+
+    const [fondo, pie, ...letras] = await Promise.all([
+      cargar('assets/seguridad/fondo.png'), cargar('assets/seguridad/pie.png'),
+      ...['500', '900'].map((g) => document.fonts.load(`${g} 70px "Barlow"`, 'ÁÑ')),
+    ]);
+    arte = { fondo, pie };
+    if(letras.some((l) => !l.length)) decir('No cargó la letra Barlow: revisá la conexión y recargá la página.', true);
+    try{ datos.titulo = localStorage.getItem(GUARDADO) ?? datos.titulo; }catch(e){}
+    campo.value = datos.titulo;
+    pintarFotos();
+    pintar();
+    $('main').hidden = false;
+    $('#cargando').hidden = true;
+  }catch(e){
+    $('#cargando').textContent = e.message;
+  }
+})();

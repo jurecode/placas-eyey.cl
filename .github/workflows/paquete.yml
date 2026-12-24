@@ -25,6 +25,8 @@ jobs:
           cp feeds.html feeds.php feeds.js sitio/
           # el panel del equipo: las cuentas y quién publicó qué
           cp equipo.html equipo.php sitio/
+          # la plantilla de Seguridad Pública: solo arma la imagen y la descarga
+          cp seguridad.html seguridad.php seguridad.js sitio/
           # las páginas que TikTok pide para aprobar la app
           cp privacidad.html terminos.html sitio/
           # el panel privado: el .html y el .php que lo sirve sin caché
@@ -49,6 +51,7 @@ jobs:
         run: |
           sed -i "s|src=\"editor.js\"|src=\"editor.js?v=$V\"|" sitio/index.html
           sed -i "s|src=\"feeds.js\"|src=\"feeds.js?v=$V\"|" sitio/feeds.html
+          sed -i "s|src=\"seguridad.js\"|src=\"seguridad.js?v=$V\"|" sitio/seguridad.html
 
           # Todos los import, no solo el de editor.js. Antes se firmaba a mano
           # `from './placa.js'` y nada más, así que dibujo-eyey.js, mp4.js y el
@@ -64,6 +67,7 @@ jobs:
 
           grep -q "editor.js?v=$V" sitio/index.html || { echo "no se firmó index.html"; exit 1; }
           grep -q "feeds.js?v=$V"  sitio/feeds.html || { echo "no se firmó feeds.html"; exit 1; }
+          grep -q "seguridad.js?v=$V" sitio/seguridad.html || { echo "no se firmó seguridad.html"; exit 1; }
           grep -q "const VERSION = '$V'" sitio/editor.js || { echo "no se firmó VERSION"; exit 1; }
           # Ningún import puede quedar sin firmar: uno solo alcanza para servir
           # medio editor viejo, que es el error más difícil de encontrar de

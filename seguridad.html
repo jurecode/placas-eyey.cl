@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Seguridad Pública</title>
+<link rel="icon" type="image/png" sizes="48x48" href="marca/icono-48.png">
+<link rel="icon" type="image/png" sizes="512x512" href="marca/icono.png">
+<link rel="apple-touch-icon" href="marca/icono-180.png">
+<meta name="robots" content="noindex, nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;900&display=swap" rel="stylesheet">
+<style>
+  /* Los mismos colores del editor y del panel del equipo. */
+  :root{
+    --bg:#0E0E10; --panel:#171719; --hueco:#101012;
+    --boton:#232326; --boton-claro:#2E2E33; --linea:#26262A;
+    --texto:#F2F2F4; --suave:#8B8B94; --acento:#FFFFFF; --mal:#FF6B6B; --radio:18px;
+  }
+  *{ box-sizing:border-box; margin:0 }
+  [hidden]{ display:none !important }
+  body{ background:var(--bg); color:var(--texto); font:14px/1.5 system-ui, sans-serif; min-height:100svh }
+  button, .boton{
+    font:inherit; color:var(--texto); background:var(--boton); cursor:pointer; text-decoration:none;
+    border:1px solid transparent; border-radius:99px; padding:8px 14px;
+  }
+  button:hover, .boton:hover{ background:var(--boton-claro) }
+  button:disabled{ opacity:.45; cursor:default }
+  button:focus-visible, a:focus-visible, textarea:focus{ outline:2px solid var(--acento); outline-offset:1px }
+  .principal{ background:var(--acento); color:#111; font-weight:650; padding:13px 18px; font-size:15px }
+  .principal:hover:not(:disabled){ background:#e6e6e8 }
+  textarea{
+    width:100%; min-height:132px; resize:vertical; background:var(--hueco); color:var(--texto);
+    font:16px/1.45 system-ui, sans-serif; border:1px solid var(--linea); border-radius:12px; padding:10px 12px;
+  }
+  main{
+    max-width:1120px; margin:0 auto; padding:20px 16px 60px; display:grid; gap:18px;
+    grid-template-columns:minmax(0, 1fr) minmax(0, 460px); align-items:start;
+  }
+  .cabeza{ grid-column:1 / -1; display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+  .cabeza h1{ font-size:22px; letter-spacing:-.01em; flex:1; min-width:200px }
+  .cabeza small{ display:block; font-size:13px; font-weight:400; color:var(--suave); letter-spacing:0 }
+  .controles{ display:grid; gap:14px }
+  .tarjeta{ background:var(--panel); border-radius:var(--radio); padding:18px; display:grid; gap:12px }
+  .fila{ display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+  .fila h2{ font-size:15px; font-weight:650; flex:1 }
+  .nota{ color:var(--suave); font-size:13px }
+  .error{ color:var(--mal) }
+  .disenos{ display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px }
+  .disenos button{ border-radius:12px; padding:10px 6px; display:grid; justify-items:center; gap:6px; font-size:13px }
+  .disenos [aria-pressed="true"]{ border-color:var(--acento) }
+  .disenos svg{ width:40px; fill:currentColor }
+  .foto{ display:grid; grid-template-columns:56px 1fr; gap:12px; align-items:center }
+  .foto canvas{ width:56px; height:56px; border-radius:10px; background:var(--boton) }
+  .foto__fila{ display:flex; justify-content:space-between; align-items:center }
+  .foto label{ display:flex; align-items:center; gap:10px; color:var(--suave); font-size:13px }
+  .foto input{ flex:1; min-width:0; accent-color:var(--acento) }
+  #fotos{ display:grid; gap:14px }
+  .vista{ position:sticky; top:16px; display:grid; gap:10px }
+  /* sin selección ni gestos del navegador: arrastrar mueve la foto */
+  #lienzo{ width:100%; height:auto; border-radius:8px; cursor:grab; touch-action:none; user-select:none }
+  #lienzo:active{ cursor:grabbing }
+  #cargando{ padding:30vh 24px 0; text-align:center; color:var(--suave) }
+  @media (max-width:820px){
+    main{ grid-template-columns:minmax(0, 1fr) }
+    .vista{ position:static; order:-1 }
+    .cabeza{ order:-2 }
+    #lienzo{ width:auto; max-width:100%; max-height:58svh; justify-self:center }
+    .vista .nota{ text-align:center }
+  }
+</style>
+</head>
+<body>
+<p id="cargando">Cargando…</p>
+<main hidden>
+  <header class="cabeza">
+    <h1>Seguridad Pública <small>Placa de Puerto Montt, solo para descargar</small></h1>
+    <a class="boton" href="index.php">Volver al editor</a>
+  </header>
+
+  <div class="controles">
+    <section class="tarjeta">
+      <div class="fila"><h2><label for="titulo">Titular</label></h2>
+        <button type="button" id="resaltar">Resaltar selección</button></div>
+      <textarea id="titulo" spellcheck="true"></textarea>
+      <p class="nota">Cada Enter es un renglón. Lo que va entre *asteriscos* sale en el recuadro amarillo.</p>
+    </section>
+
+    <section class="tarjeta">
+      <div class="fila"><h2>Fotos</h2><button type="button" id="elegir">Elegir fotos…</button></div>
+      <div class="disenos">
+        <button type="button" data-diseno="1"><svg viewBox="0 0 40 44"><rect width="40" height="44" rx="3"/></svg>Una</button>
+        <button type="button" data-diseno="2"><svg viewBox="0 0 40 44"><rect width="19" height="44" rx="3"/><rect x="21" width="19" height="44" rx="3"/></svg>Dos</button>
+        <button type="button" data-diseno="3"><svg viewBox="0 0 40 44"><rect width="40" height="21" rx="3"/><rect y="23" width="19" height="21" rx="3"/><rect x="21" y="23" width="19" height="21" rx="3"/></svg>Tres</button>
+      </div>
+      <div id="fotos"></div>
+      <input type="file" id="archivo" accept="image/*" hidden>
+    </section>
+
+    <section class="tarjeta">
+      <button type="button" class="principal" id="descargar">Descargar imagen</button>
+      <div class="fila"><p class="nota" style="flex:1">PNG de 1080 x 1350. <span id="falta"></span></p>
+        <button type="button" id="descargar_jpg">En JPG</button></div>
+      <p class="nota" id="estado" role="status"></p>
+    </section>
+  </div>
+
+  <div class="vista">
+    <canvas id="lienzo" width="1080" height="1350" aria-label="Vista previa de la placa"></canvas>
+    <p class="nota">Arrastrá una foto para acomodarla.</p>
+  </div>
+</main>
+<script type="module" src="seguridad.js"></script>
+</body>
+</html>
