@@ -1,8 +1,8 @@
 /* La plantilla de Seguridad Pública de Puerto Montt.
  *
- * Es un apartado suelto: arma la imagen y la descarga. No guarda placas ni
- * publica en ninguna red, y las fotos no salen del navegador. Lo único que
- * se le pide al servidor es si la sesión vale, igual que en el editor.
+ * Es un apartado suelto: arma la imagen y la descarga, no publica en ninguna
+ * red. Cada descarga queda en el historial (api/seguridad.php), con sus
+ * fotos, para volver a abrirla desde cualquier equipo.
  *
  * Las medidas son las del arte original, de 1080 x 1350. */
 
@@ -210,6 +210,7 @@ const datos = {
 let arte = null;
 
 const foto = (i) => datos.fotos[i] ||= { img: null, x: 50, y: 50, zoom: 1 };
+let cuantas = 0;   // cada foto que entra lleva un número: así se sabe si cambió
 const lugares = () => DISENOS[datos.diseno];
 const faltan = () => lugares().map((_, i) => i).filter((i) => !foto(i).img);
 
@@ -239,7 +240,7 @@ async function leerFoto(archivo){
   const url = URL.createObjectURL(archivo);
   try{
     const img = await cargar(url);
-    const e = Math.min(1, 2600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const e = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(img.naturalWidth * e));
     c.height = Math.max(1, Math.round(img.naturalHeight * e));
@@ -265,7 +266,7 @@ async function ponerFotos(archivos, lugar = null){
     for(const [k, i] of destinos.entries()){
       if(!lista[k]) break;
       const img = await leerFoto(lista[k]);
-      datos.fotos[i] = { img, x: 50, y: 50, zoom: 1 };
+      datos.fotos[i] = { img, numero: ++cuantas, x: 50, y: 50, zoom: 1 };
       puestas++;
     }
     const sobran = lista.length - puestas;
@@ -413,19 +414,137 @@ async function descargar(tipo, extension){
   a.download = `seguridad-publica-${nombre}.${extension}`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  decir('Imagen descargada.');
+  await guardar();
 }
 $('#descargar').onclick = () => descargar('image/png', 'png');
 $('#descargar_jpg').onclick = () => descargar('image/jpeg', 'jpg');
+
+/* ---------- el historial ---------- */
+
+const clave = () => localStorage.getItem('clave_publicar') || '';
+async function api(ruta, opciones = {}){
+  const r = await fetch('api/seguridad.php' + ruta, { ...opciones, headers: { 'x-clave': clave() } });
+  const d = await r.json().catch(() => ({}));
+  if(!r.ok) throw new Error(d.error || `el servidor contestó ${r.status}`);
+  return d;
+}
+
+/* Lo que se ve en la placa. Si no cambió desde lo último guardado —bajar el
+   PNG y después el JPG, o volver a bajar una del historial— no se repite. */
+const firma = () => JSON.stringify([datos.titulo, datos.diseno,
+  lugares().map((_, i) => foto(i)).map((f) => [f.numero, f.x, f.y, f.zoom])]);
+let guardada = '';
+let guardando = 0;
+const sinGuardar = () => datos.fotos.some((f) => f?.img) && firma() !== guardada;
+
+const aJpg = (lienzo, calidad) => new Promise((ok, mal) =>
+  lienzo.toBlob((b) => b ? ok(b) : mal(new Error('no se pudo preparar una foto')), 'image/jpeg', calidad));
+
+/* La imagen ya se descargó: si esto falla se avisa, y nada más. */
+async function guardar(){
+  const esta = firma();
+  if(esta === guardada) return decir('Imagen descargada.');
+  const antes = guardada;
+  guardada = esta;
+  guardando++;
+  decir('Imagen descargada. Guardándola en el historial…');
+  try{
+    // se copia todo antes de esperar nada: mientras sube se puede seguir editando
+    const fotos = lugares().map((_, i) => ({ ...foto(i) }));
+    const envio = new FormData();
+    envio.append('datos', JSON.stringify({ titulo: datos.titulo, diseno: datos.diseno,
+      fotos: fotos.map(({ x, y, zoom }) => ({ x, y, zoom })) }));
+    const mini = document.createElement('canvas');
+    mini.width = 324; mini.height = 405;
+    const k = mini.getContext('2d');
+    k.imageSmoothingQuality = 'high';
+    k.drawImage(lienzo, 0, 0, 324, 405);
+    envio.append('mini', await aJpg(mini, 0.82), 'mini.jpg');
+    for(const [i, f] of fotos.entries()){
+      // la que vino del historial va tal cual: recomprimirla cada vez la gasta
+      envio.append('foto' + i, f.original || await aJpg(f.img, 0.88), 'foto.jpg');
+    }
+    await api('', { method: 'POST', body: envio });
+    decir('Imagen descargada y guardada en el historial.');
+    await pintarHistorial();
+  }catch(e){
+    if(guardada === esta) guardada = antes;
+    decir('La imagen se descargó, pero no quedó en el historial: ' + e.message, true);
+  }finally{ guardando--; }
+}
+addEventListener('beforeunload', (ev) => { if(guardando) ev.preventDefault(); });
+
+const fecha = (iso) => new Date(iso).toLocaleString('es-CL',
+  { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+function tarjeta(p){
+  const titulo = p.titulo.replaceAll('*', '').replace(/\s+/g, ' ').trim() || 'Sin titular';
+  const li = document.createElement('li');
+  li.innerHTML = `
+    <button type="button" class="guardada"><img alt="" loading="lazy" width="324" height="405"><b></b></button>
+    <div class="guardada__pie"><small></small>${p.borrable ? '<button type="button" class="borrar">Borrar</button>' : ''}</div>`;
+  li.querySelector('img').src = p.mini;
+  li.querySelector('b').textContent = titulo;
+  li.querySelector('small').textContent = [fecha(p.creada), p.quien].filter(Boolean).join('\n');
+  li.querySelector('.guardada').onclick = () => abrir(p.id);
+  li.querySelector('.borrar')?.addEventListener('click', async () => {
+    if(!confirm(`¿Borrar «${titulo}» del historial? No se puede recuperar.`)) return;
+    try{ await api('?id=' + p.id, { method: 'DELETE' }); await pintarHistorial(); }
+    catch(e){ avisoHistorial('No se pudo borrar: ' + e.message, true); }
+  });
+  return li;
+}
+
+function avisoHistorial(texto, mal = false){
+  $('#historial_nota').textContent = texto;
+  $('#historial_nota').hidden = !texto;
+  $('#historial_nota').classList.toggle('error', mal);
+}
+
+let ultima = 0;   // la más vieja que se ve, para pedir las que siguen
+async function pintarHistorial(mas = false){
+  try{
+    const { placas, hayMas } = await api(mas ? '?antes=' + ultima : '');
+    const lista = $('#historial');
+    if(mas) lista.append(...placas.map(tarjeta)); else lista.replaceChildren(...placas.map(tarjeta));
+    if(placas.length) ultima = placas.at(-1).id;
+    $('#mas').hidden = !hayMas;
+    avisoHistorial(lista.children.length ? '' : 'Todavía no hay ninguna. Cada placa que descargues queda acá.');
+  }catch(e){ avisoHistorial('No se pudo leer el historial: ' + e.message, true); }
+}
+$('#mas').onclick = () => pintarHistorial(true);
+
+async function abrir(id){
+  if(sinGuardar() && !confirm('La placa que estás armando no se descargó y se pierde. ¿Abrir la otra igual?')) return;
+  avisoHistorial('Abriendo…');
+  try{
+    const p = await api('?id=' + id);
+    const fotos = await Promise.all(p.fotos.map(async (f) => {
+      const r = await fetch(f.ruta);
+      if(!r.ok) throw new Error('falta una de sus fotos en el servidor');
+      const original = await r.blob();
+      return { img: await leerFoto(new File([original], 'foto.jpg', { type: 'image/jpeg' })), original,
+               numero: ++cuantas, x: f.x, y: f.y, zoom: f.zoom };
+    }));
+    datos.diseno = p.diseno;
+    datos.fotos = fotos;
+    campo.value = p.titulo;
+    escribir();
+    guardada = firma();
+    pintarFotos();
+    avisoHistorial('');
+    decir('Placa abierta. Si la cambiás y la descargás, queda como una nueva.');
+    scrollTo({ top: 0, behavior: 'smooth' });
+  }catch(e){ avisoHistorial('No se pudo abrir: ' + e.message, true); }
+}
 
 /* ---------- arranque ---------- */
 
 (async () => {
   try{
     // la misma sesión del editor: sin ella, a entrar por la portada
-    const clave = localStorage.getItem('clave_publicar') || '';
-    if(!clave) return location.replace('index.php');
-    const r = await fetch('api/sesion.php', { headers: { 'x-clave': clave } });
+    if(!clave()) return location.replace('index.php');
+    const r = await fetch('api/sesion.php', { headers: { 'x-clave': clave() } });
     if(r.status === 401) return location.replace('index.php');
     if(!r.ok) throw new Error(`El servidor contestó ${r.status}. Probá de nuevo en un rato.`);
 
@@ -441,6 +560,7 @@ $('#descargar_jpg').onclick = () => descargar('image/jpeg', 'jpg');
     pintar();
     $('main').hidden = false;
     $('#cargando').hidden = true;
+    pintarHistorial();
   }catch(e){
     $('#cargando').textContent = e.message;
   }

@@ -6,3 +6,5 @@ publicaciones/*
 .DS_Store
 # la marca de que las tablas ya están creadas: es de cada servidor
 api/.tablas-*
+# las fotos del historial de Seguridad Pública
+seguridad-archivo/

@@ -24,6 +24,7 @@ versión sola.
 - `index.html` / `editor.js` — el editor
 - `placa.js` — herramientas de dibujo y el diseño de Somos Puerto
 - `dibujo-eyey.js` — el diseño de este medio
-- `seguridad.html` / `seguridad.js` — la placa de Seguridad Pública, solo para descargar
+- `seguridad.html` / `seguridad.js` — la placa de Seguridad Pública, solo para descargar.
+  Su historial va en `api/seguridad.php`, con las fotos en `seguridad-archivo/`
 - `marca/` — logo, colores y secciones. **No se sobrescribe al actualizar.**
 - `api/` — la parte del servidor: base de datos, subidas y publicación
