@@ -504,7 +504,9 @@ function avisoHistorial(texto, mal = false){
 let ultima = 0;   // la más vieja que se ve, para pedir las que siguen
 async function pintarHistorial(mas = false){
   try{
-    const { placas, hayMas } = await api(mas ? '?antes=' + ultima : '');
+    // siempre con parámetro: el hosting llegó a guardarse un 404 de la
+    // dirección pelada y la siguió contestando con la API ya instalada
+    const { placas, hayMas } = await api('?antes=' + (mas ? ultima : 0));
     const lista = $('#historial');
     if(mas) lista.append(...placas.map(tarjeta)); else lista.replaceChildren(...placas.map(tarjeta));
     if(placas.length) ultima = placas.at(-1).id;
