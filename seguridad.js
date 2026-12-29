@@ -296,7 +296,7 @@ function pintarFotos(){
     return caja;
   }));
   const falta = faltan();
-  $('#descargar').disabled = $('#descargar_jpg').disabled = !!falta.length;
+  for(const id of ['guardar', 'a_fotos', 'descargar', 'descargar_jpg']) $('#' + id).disabled = !!falta.length;
   $('#falta').textContent = falta.length
     ? `Falta${falta.length > 1 ? 'n las fotos ' : ' la foto '}${falta.map((i) => i + 1).join(' y ')}.` : '';
 }
@@ -403,21 +403,47 @@ $('#resaltar').onclick = () => {
   campo.focus();
 };
 
-async function descargar(tipo, extension){
-  dibujarSeguridad(ctx, datos, arte);
-  const blob = await new Promise((r) => lienzo.toBlob(r, tipo, 0.95));
-  if(!blob) return decir('No se pudo generar la imagen. Probá de nuevo.', true);
-  const nombre = datos.titulo.replaceAll('*', '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+/* En el teléfono, lo descargado va a parar a Archivos y no a las fotos. Desde
+   el menú de compartir sí se puede guardar en Fotos, o mandarla por WhatsApp. */
+const conMenu = matchMedia('(pointer: coarse)').matches
+  && !!navigator.canShare?.({ files: [new File(['x'], 'x.png', { type: 'image/png' })] });
+
+/* Entrega la imagen de `deLienzo`: por el menú del teléfono con `porMenu`, o
+   como descarga. Devuelve false si se cerró el menú sin elegir nada. */
+async function entregar(deLienzo, titulo, extension, porMenu){
+  const tipo = extension === 'jpg' ? 'image/jpeg' : 'image/png';
+  const blob = await new Promise((r) => deLienzo.toBlob(r, tipo, 0.95));
+  if(!blob) throw new Error('no se pudo generar la imagen, probá de nuevo');
+  const nombre = titulo.replaceAll('*', '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-|-$/g, '') || 'placa';
+  const archivo = new File([blob], `seguridad-publica-${nombre}.${extension}`, { type: tipo });
+  if(porMenu){
+    try{ await navigator.share({ files: [archivo] }); return true; }
+    catch(e){
+      if(e.name === 'AbortError') return false;
+      // si el teléfono no dejó abrir el menú, se descarga y listo
+    }
+  }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `seguridad-publica-${nombre}.${extension}`;
+  a.href = URL.createObjectURL(archivo);
+  a.download = archivo.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  await guardar();
+  return true;
 }
-$('#descargar').onclick = () => descargar('image/png', 'png');
-$('#descargar_jpg').onclick = () => descargar('image/jpeg', 'jpg');
+
+async function descargar(extension, porMenu = false){
+  dibujarSeguridad(ctx, datos, arte);
+  try{
+    if(await entregar(lienzo, datos.titulo, extension, porMenu)) await guardar(true);
+  }catch(e){ decir('No se descargó: ' + e.message, true); }
+}
+$('#descargar').onclick = () => descargar('png');
+$('#descargar_jpg').onclick = () => descargar('jpg');
+$('#a_fotos').onclick = () => descargar('jpg', true);
+$('#a_fotos').hidden = !conMenu;
+$('#descargar').classList.toggle('principal', !conMenu);
+$('#guardar').onclick = () => { dibujarSeguridad(ctx, datos, arte); guardar(false); };
 
 /* ---------- el historial ---------- */
 
@@ -440,14 +466,15 @@ const sinGuardar = () => datos.fotos.some((f) => f?.img) && firma() !== guardada
 const aJpg = (lienzo, calidad) => new Promise((ok, mal) =>
   lienzo.toBlob((b) => b ? ok(b) : mal(new Error('no se pudo preparar una foto')), 'image/jpeg', calidad));
 
-/* La imagen ya se descargó: si esto falla se avisa, y nada más. */
-async function guardar(){
+/* La deja en el historial, con sus fotos. Se guarda a mano o sola al
+   descargar: ahí (`bajada`) la imagen ya está, y si esto falla solo se avisa. */
+async function guardar(bajada){
   const esta = firma();
-  if(esta === guardada) return decir('Imagen descargada.');
+  if(esta === guardada) return guardando ? undefined : decir(bajada ? 'Listo.' : 'Ya está guardada en el historial.');
   const antes = guardada;
   guardada = esta;
   guardando++;
-  decir('Imagen descargada. Guardándola en el historial…');
+  decir('Guardando en el historial…');
   try{
     // se copia todo antes de esperar nada: mientras sube se puede seguir editando
     const fotos = lugares().map((_, i) => ({ ...foto(i) }));
@@ -465,11 +492,11 @@ async function guardar(){
       envio.append('foto' + i, f.original || await aJpg(f.img, 0.88), 'foto.jpg');
     }
     await api('', { method: 'POST', body: envio });
-    decir('Imagen descargada y guardada en el historial.');
+    decir(bajada ? 'Listo, y quedó guardada en el historial.' : 'Guardada en el historial.');
     await pintarHistorial();
   }catch(e){
     if(guardada === esta) guardada = antes;
-    decir('La imagen se descargó, pero no quedó en el historial: ' + e.message, true);
+    decir((bajada ? 'La imagen ya la tenés, pero no quedó en el historial: ' : 'No se pudo guardar: ') + e.message, true);
   }finally{ guardando--; }
 }
 addEventListener('beforeunload', (ev) => { if(guardando) ev.preventDefault(); });
@@ -482,11 +509,26 @@ function tarjeta(p){
   const li = document.createElement('li');
   li.innerHTML = `
     <button type="button" class="guardada"><img alt="" loading="lazy" width="324" height="405"><b></b></button>
-    <div class="guardada__pie"><small></small>${p.borrable ? '<button type="button" class="borrar">Borrar</button>' : ''}</div>`;
+    <small></small>
+    <div class="guardada__pie"><button type="button" class="bajar">${conMenu ? 'Guardar' : 'Descargar'}</button>${p.borrable ? '<button type="button" class="borrar">Borrar</button>' : ''}</div>`;
   li.querySelector('img').src = p.mini;
   li.querySelector('b').textContent = titulo;
   li.querySelector('small').textContent = [fecha(p.creada), p.quien].filter(Boolean).join('\n');
   li.querySelector('.guardada').onclick = () => abrir(p.id);
+  // sin abrirla: lo que se está armando arriba no se toca
+  li.querySelector('.bajar').onclick = async (ev) => {
+    const boton = ev.currentTarget;
+    boton.disabled = true;
+    try{
+      const suLienzo = document.createElement('canvas');
+      suLienzo.width = ANCHO; suLienzo.height = ALTO;
+      const placa = await traer(p.id);
+      dibujarSeguridad(suLienzo.getContext('2d'), placa, arte);
+      await entregar(suLienzo, placa.titulo, conMenu ? 'jpg' : 'png', conMenu);
+      avisoHistorial('');
+    }catch(e){ avisoHistorial('No se pudo descargar: ' + e.message, true); }
+    finally{ boton.disabled = false; }
+  };
   li.querySelector('.borrar')?.addEventListener('click', async () => {
     if(!confirm(`¿Borrar «${titulo}» del historial? No se puede recuperar.`)) return;
     try{ await api('?id=' + p.id, { method: 'DELETE' }); await pintarHistorial(); }
@@ -511,31 +553,37 @@ async function pintarHistorial(mas = false){
     if(mas) lista.append(...placas.map(tarjeta)); else lista.replaceChildren(...placas.map(tarjeta));
     if(placas.length) ultima = placas.at(-1).id;
     $('#mas').hidden = !hayMas;
-    avisoHistorial(lista.children.length ? '' : 'Todavía no hay ninguna. Cada placa que descargues queda acá.');
+    avisoHistorial(lista.children.length ? '' : 'Todavía no hay ninguna. Acá quedan las que guardes o descargues.');
   }catch(e){ avisoHistorial('No se pudo leer el historial: ' + e.message, true); }
 }
 $('#mas').onclick = () => pintarHistorial(true);
 
+/* Una placa del historial, con sus fotos ya cargadas. */
+async function traer(id){
+  const p = await api('?id=' + id);
+  const fotos = await Promise.all(p.fotos.map(async (f) => {
+    const r = await fetch(f.ruta);
+    if(!r.ok) throw new Error('falta una de sus fotos en el servidor');
+    const original = await r.blob();
+    return { img: await leerFoto(new File([original], 'foto.jpg', { type: 'image/jpeg' })), original,
+             numero: ++cuantas, x: f.x, y: f.y, zoom: f.zoom };
+  }));
+  return { titulo: p.titulo, diseno: p.diseno, fotos };
+}
+
 async function abrir(id){
-  if(sinGuardar() && !confirm('La placa que estás armando no se descargó y se pierde. ¿Abrir la otra igual?')) return;
+  if(sinGuardar() && !confirm('La placa que estás armando no está guardada y se pierde. ¿Abrir la otra igual?')) return;
   avisoHistorial('Abriendo…');
   try{
-    const p = await api('?id=' + id);
-    const fotos = await Promise.all(p.fotos.map(async (f) => {
-      const r = await fetch(f.ruta);
-      if(!r.ok) throw new Error('falta una de sus fotos en el servidor');
-      const original = await r.blob();
-      return { img: await leerFoto(new File([original], 'foto.jpg', { type: 'image/jpeg' })), original,
-               numero: ++cuantas, x: f.x, y: f.y, zoom: f.zoom };
-    }));
+    const p = await traer(id);
     datos.diseno = p.diseno;
-    datos.fotos = fotos;
+    datos.fotos = p.fotos;
     campo.value = p.titulo;
     escribir();
     guardada = firma();
     pintarFotos();
     avisoHistorial('');
-    decir('Placa abierta. Si la cambiás y la descargás, queda como una nueva.');
+    decir('Placa abierta. Si la cambiás, se guarda como una nueva.');
     scrollTo({ top: 0, behavior: 'smooth' });
   }catch(e){ avisoHistorial('No se pudo abrir: ' + e.message, true); }
 }
