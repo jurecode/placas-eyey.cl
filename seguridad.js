@@ -184,7 +184,7 @@ export function dibujarSeguridad(ctx, { titulo, diseno, fotos }, arte){
     ctx.font = '500 30px "Barlow"';
     ctx.letterSpacing = '0px';
     ctx.textAlign = 'center';
-    ctx.fillText('Foto ' + (i + 1), x + w / 2, y + Math.min(h, 520) / 2);
+    ctx.fillText('+ Foto ' + (i + 1), x + w / 2, y + Math.min(h, 520) / 2);
     ctx.textAlign = 'left';
   });
   ctx.drawImage(arte.fondo, 0, 0);
@@ -254,26 +254,32 @@ async function leerFoto(archivo){
 }
 
 /* Con `lugar`, la primera va ahí. Sin él, llenan los huecos en orden, y si
-   no queda ninguno reemplazan desde la primera. */
+   no queda ninguno reemplazan desde la primera. Si eligieron más de las que
+   lleva el diseño, se pasa al que las lleva. */
 async function ponerFotos(archivos, lugar = null){
   const lista = [...archivos].filter((a) => a.type.startsWith('image/') || /\.(heic|heif)$/i.test(a.name));
   if(!lista.length) return decir('Eso no es una foto.', true);
-  const n = lugares().length;
+  if(lugar === null && lista.length > lugares().length) datos.diseno = Math.min(3, lista.length);
   const destinos = lugar !== null ? [lugar]
-    : (faltan().length ? faltan() : lugares().map((_, i) => i));
-  let puestas = 0;
-  try{
-    for(const [k, i] of destinos.entries()){
-      if(!lista[k]) break;
-      const img = await leerFoto(lista[k]);
-      datos.fotos[i] = { img, numero: ++cuantas, x: 50, y: 50, zoom: 1 };
-      puestas++;
-    }
-    const sobran = lista.length - puestas;
-    decir(sobran > 0 ? `Este diseño lleva ${n} foto${n > 1 ? 's' : ''}: ${sobran} no entr${sobran > 1 ? 'aron' : 'ó'}.` : '');
-  }catch(e){ decir(e.message, true); }
+    : (faltan().length >= lista.length ? faltan() : lugares().map((_, i) => i));
+  decir(lista.length > 1 ? 'Abriendo las fotos…' : 'Abriendo la foto…');
+  // cada una por su cuenta: si una no se puede abrir, las demás entran igual
+  const fallaron = [];
+  let k = 0;
+  for(const archivo of lista){
+    if(k >= destinos.length) break;
+    try{
+      const img = await leerFoto(archivo);
+      datos.fotos[destinos[k++]] = { img, numero: ++cuantas, x: 50, y: 50, zoom: 1 };
+      pintarFotos();
+      pintar();
+    }catch(e){ fallaron.push(archivo.name); }
+  }
   pintarFotos();
   pintar();
+  const sobran = lista.length - k - fallaron.length;
+  if(fallaron.length) decir(`No se pudo abrir ${fallaron.join(', ')}. Probá con una foto JPG o PNG.`, true);
+  else decir(sobran > 0 ? `La placa lleva hasta tres fotos: ${sobran} no entr${sobran > 1 ? 'aron' : 'ó'}.` : '');
 }
 
 function pintarFotos(){
@@ -298,13 +304,16 @@ function pintarFotos(){
   const falta = faltan();
   for(const id of ['guardar', 'a_fotos', 'descargar', 'descargar_jpg']) $('#' + id).disabled = !!falta.length;
   $('#falta').textContent = falta.length
-    ? `Falta${falta.length > 1 ? 'n las fotos ' : ' la foto '}${falta.map((i) => i + 1).join(' y ')}.` : '';
+    ? `Falta${falta.length > 1 ? 'n las fotos ' : ' la foto '}${falta.map((i) => i + 1).join(', ').replace(/, (\d)$/, ' y $1')}.` : '';
 }
 
 let lugarElegido = null;
 function elegir(lugar){
   lugarElegido = lugar;
   $('#archivo').multiple = lugar === null;
+  /* Se vacía acá, para poder elegir dos veces la misma foto, y no apenas
+     llegan: hay teléfonos que al vaciarlo sueltan los archivos sin leer. */
+  $('#archivo').value = '';
   $('#archivo').click();
 }
 
@@ -324,7 +333,7 @@ lienzo.addEventListener('pointerdown', (ev) => {
   const [x, y] = enLienzo(ev);
   const i = fotoEn(x, y);
   if(i === null) return;
-  if(!foto(i).img) return elegir(i);
+  if(!foto(i).img) return;   // un hueco se llena al soltar, en el click
   agarre = { i, x, y };
   try{ lienzo.setPointerCapture(ev.pointerId); }catch(e){}
 });
@@ -335,6 +344,13 @@ lienzo.addEventListener('pointermove', (ev) => {
   agarre.x = x; agarre.y = y;
 });
 for(const fin of ['pointerup', 'pointercancel']) lienzo.addEventListener(fin, () => { agarre = null; });
+
+/* Tocar un hueco abre las fotos. En el click y no al apoyar el dedo: los
+   teléfonos solo dejan abrirlas cuando el toque terminó. */
+lienzo.addEventListener('click', (ev) => {
+  const i = fotoEn(...enLienzo(ev));
+  if(i !== null && !foto(i).img) elegir(i);
+});
 
 /* Lo que sobra de la foto se reparte de 0 a 100, igual que en el editor. */
 function mover(i, dx, dy){
@@ -368,7 +384,6 @@ document.querySelectorAll('[data-diseno]').forEach((b) => {
 $('#elegir').onclick = () => elegir(null);
 $('#archivo').onchange = async (ev) => {
   const archivos = [...ev.target.files];
-  ev.target.value = '';
   if(archivos.length) await ponerFotos(archivos, lugarElegido);
 };
 document.addEventListener('dragover', (ev) => ev.preventDefault());
