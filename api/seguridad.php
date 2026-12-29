@@ -20,6 +20,7 @@ $quien = exigir_clave();
 
 const CARPETA = 'seguridad-archivo';
 const POR_PAGINA = 24;
+const CUANTAS = [1 => 1, 2 => 2, 3 => 3, 4 => 2];   // fotos que lleva cada diseño
 const TOPE_FOTO = 8 * 1024 * 1024;
 
 function crear_tabla(): void {
@@ -104,7 +105,8 @@ try {
         if (!$_POST && !$_FILES) responder(['error' => 'El servidor rechazó el envío: las fotos pesan demasiado'], 413);
         $d = json_decode((string) ($_POST['datos'] ?? ''), true);
         $diseno = is_array($d) ? (int) ($d['diseno'] ?? 0) : 0;
-        if ($diseno < 1 || $diseno > 3 || !is_array($d['fotos'] ?? null) || count($d['fotos']) !== $diseno) {
+        $lleva = CUANTAS[$diseno] ?? 0;
+        if (!$lleva || !is_array($d['fotos'] ?? null) || count($d['fotos']) !== $lleva) {
             responder(['error' => 'La placa llegó incompleta'], 400);
         }
         [$dir] = carpeta(CARPETA);
@@ -112,7 +114,7 @@ try {
         try {
             $mini = $guardados[] = guardar_imagen('mini', $dir);
             $fotos = [];
-            for ($i = 0; $i < $diseno; $i++) {
+            for ($i = 0; $i < $lleva; $i++) {
                 $v = (array) ($d['fotos'][$i] ?? []);
                 $archivo = $guardados[] = guardar_imagen('foto' . $i, $dir);
                 $fotos[] = ['archivo' => $archivo,

@@ -33,6 +33,8 @@ export const DISENOS = {
   3: [[0, 0, ANCHO, CORTE],
       [0, CORTE + FILETE, MITAD, VISTA - CORTE - FILETE],
       [MITAD + FILETE, CORTE + FILETE, ANCHO - MITAD - FILETE, VISTA - CORTE - FILETE]],
+  // dos horizontales, una arriba de la otra
+  4: [[0, 0, ANCHO, 456], [0, 456 + FILETE, ANCHO, VISTA - 456 - FILETE]],
 };
 
 /* ------------------------------------------------------------------ */
@@ -221,6 +223,16 @@ function decir(texto, mal = false){
 
 /* Con setTimeout y no con requestAnimationFrame, como en el editor: el otro
    no corre con la pestaña de fondo y la vista quedaba congelada. */
+/* Lo que pasa con las fotos se dice al lado de las fotos y debajo de la
+   placa: abajo de todo, en el teléfono, no se veía. */
+function decirFotos(texto, mal = false){
+  document.querySelectorAll('[data-aviso-fotos]').forEach((el) => {
+    el.textContent = texto;
+    el.hidden = !texto;
+    el.classList.toggle('error', mal);
+  });
+}
+
 let pedido = 0;
 function pintar(){
   if(pedido) return;
@@ -235,12 +247,34 @@ const cargar = (src) => new Promise((ok, mal) => {
 });
 
 /* Una foto de cámara tiene muchos más píxeles que la placa: se achica una
-   vez al entrar, así moverla con el dedo no se traba. */
+   vez al entrar, así moverla no se traba y tres juntas no agotan la memoria
+   del teléfono. */
+const LADO_MAX = matchMedia('(pointer: coarse)').matches ? 1800 : 2200;
+
 async function leerFoto(archivo){
+  try{ return await achicar(archivo); }
+  catch(e){
+    /* HEIC es el formato de las fotos del iPhone y solo Safari lo abre. El
+       conversor pesa 3 MB: se baja nada más que cuando hace falta. */
+    if(!await esHeic(archivo)) throw e;
+    decirFotos('Convirtiendo una foto de iPhone…');
+    const { heicTo } = await import('./assets/seguridad/heic-to.js');
+    return achicar(await heicTo({ blob: archivo, type: 'image/jpeg', quality: 0.92 }));
+  }
+}
+
+/* Por sus primeros bytes: el nombre y el tipo pueden venir vacíos. */
+async function esHeic(archivo){
+  const b = String.fromCharCode(...new Uint8Array(await archivo.slice(0, 32).arrayBuffer()));
+  return b.slice(4, 8) === 'ftyp' && /hei[cxms]|hev[cx]|mif1|msf1/.test(b);
+}
+
+async function achicar(archivo){
   const url = URL.createObjectURL(archivo);
+  let img = null;
   try{
-    const img = await cargar(url);
-    const e = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+    img = await cargar(url);
+    const e = Math.min(1, LADO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(img.naturalWidth * e));
     c.height = Math.max(1, Math.round(img.naturalHeight * e));
@@ -248,73 +282,98 @@ async function leerFoto(archivo){
     k.imageSmoothingQuality = 'high';
     k.drawImage(img, 0, 0, c.width, c.height);
     return c;
-  }catch(e){
-    throw new Error(`No se pudo abrir «${archivo.name}». Probá con una foto JPG o PNG.`);
-  }finally{ URL.revokeObjectURL(url); }
+  }finally{
+    if(img) img.src = '';   // suelta la foto entera, que en memoria pesa muchísimo
+    URL.revokeObjectURL(url);
+  }
 }
 
 /* Con `lugar`, la primera va ahí. Sin él, llenan los huecos en orden, y si
    no queda ninguno reemplazan desde la primera. Si eligieron más de las que
    lleva el diseño, se pasa al que las lleva. */
 async function ponerFotos(archivos, lugar = null){
-  const lista = [...archivos].filter((a) => a.type.startsWith('image/') || /\.(heic|heif)$/i.test(a.name));
-  if(!lista.length) return decir('Eso no es una foto.', true);
-  if(lugar === null && lista.length > lugares().length) datos.diseno = Math.min(3, lista.length);
+  if(lugar === null && archivos.length > lugares().length) datos.diseno = Math.min(3, archivos.length);
   const destinos = lugar !== null ? [lugar]
-    : (faltan().length >= lista.length ? faltan() : lugares().map((_, i) => i));
-  decir(lista.length > 1 ? 'Abriendo las fotos…' : 'Abriendo la foto…');
+    : (faltan().length >= archivos.length ? faltan() : lugares().map((_, i) => i));
+  decirFotos(archivos.length > 1 ? 'Abriendo las fotos…' : 'Abriendo la foto…');
   // cada una por su cuenta: si una no se puede abrir, las demás entran igual
   const fallaron = [];
   let k = 0;
-  for(const archivo of lista){
+  for(const archivo of archivos){
     if(k >= destinos.length) break;
     try{
       const img = await leerFoto(archivo);
       datos.fotos[destinos[k++]] = { img, numero: ++cuantas, x: 50, y: 50, zoom: 1 };
+      // dos horizontales entran mejor una arriba de la otra que lado a lado
+      if(lugar === null && datos.diseno === 2 && [0, 1].every((n) => foto(n).img?.width > foto(n).img?.height)) datos.diseno = 4;
       pintarFotos();
       pintar();
-    }catch(e){ fallaron.push(archivo.name); }
+    }catch(e){
+      console.error('no se abrió la foto', archivo.name, e);
+      fallaron.push(`${archivo.name || 'la foto'} (${archivo.type || 'tipo desconocido'}, ${(archivo.size / 1048576).toFixed(1)} MB)`);
+    }
   }
   pintarFotos();
   pintar();
-  const sobran = lista.length - k - fallaron.length;
-  if(fallaron.length) decir(`No se pudo abrir ${fallaron.join(', ')}. Probá con una foto JPG o PNG.`, true);
-  else decir(sobran > 0 ? `La placa lleva hasta tres fotos: ${sobran} no entr${sobran > 1 ? 'aron' : 'ó'}.` : '');
+  const sobran = archivos.length - k - fallaron.length;
+  if(fallaron.length) decirFotos(`No se pudo abrir ${fallaron.join(', ')}. Probá con otra foto.`, true);
+  else decirFotos(sobran > 0 ? `La placa lleva hasta tres fotos: ${sobran} no entr${sobran > 1 ? 'aron' : 'ó'}.` : '');
 }
+
+/* Cada foto tiene sus propios selectores de archivos, transparentes y puestos
+   justo encima de lo que se toca: el botón de la tarjeta y el hueco de la
+   placa. Los abre el navegador, no el código: con uno compartido había
+   teléfonos donde la primera entraba y las siguientes no, y con uno puesto
+   en otro lado la página saltaba hasta él. Se arman una vez y no se tocan. */
+const selector = (i) => `<input type="file" accept="image/*,.heic,.heif" aria-label="Elegir la foto ${i + 1}">`;
+const tarjetas = [0, 1, 2].map((i) => {
+  const caja = document.createElement('div');
+  caja.className = 'foto';
+  caja.innerHTML = `
+    <canvas width="112" height="112"></canvas>
+    <div>
+      <div class="foto__fila"><b>Foto ${i + 1}</b>
+        <span class="boton toca"><span></span>${selector(i)}</span></div>
+      <label class="acercar">Acercar <input type="range" min="1" max="4" step="0.01" data-zoom="${i}"></label>
+    </div>`;
+  caja.querySelector('[data-zoom]').oninput = (ev) => { foto(i).zoom = Number(ev.target.value); pintar(); };
+  const hueco = document.createElement('div');
+  hueco.className = 'hueco toca';
+  hueco.innerHTML = selector(i);
+  $('#fotos').append(caja);
+  $('#marco').append(hueco);
+  return { caja, hueco };
+});
+
+function recibir(campo, lugar){
+  campo.onclick = () => { campo.value = ''; };   // para poder elegir dos veces la misma
+  campo.onchange = () => { if(campo.files.length) ponerFotos([...campo.files], lugar); };
+}
+recibir($('#archivo'), null);
+tarjetas.forEach((t, i) => [t.caja, t.hueco].forEach((el) => recibir(el.querySelector('[type=file]'), i)));
 
 function pintarFotos(){
   document.querySelectorAll('[data-diseno]').forEach((b) =>
     b.setAttribute('aria-pressed', String(Number(b.dataset.diseno) === datos.diseno)));
-  $('#fotos').replaceChildren(...lugares().map((_, i) => {
-    const f = foto(i);
-    const caja = document.createElement('div');
-    caja.className = 'foto';
-    caja.innerHTML = `
-      <canvas width="112" height="112"></canvas>
-      <div>
-        <div class="foto__fila"><b>Foto ${i + 1}</b><button type="button">${f.img ? 'Cambiar…' : 'Elegir…'}</button></div>
-        <label ${f.img ? '' : 'hidden'}>Acercar
-          <input type="range" min="1" max="4" step="0.01" value="${f.zoom}" data-zoom="${i}"></label>
-      </div>`;
-    if(f.img) dibujarFoto(caja.querySelector('canvas').getContext('2d'), f.img, 0, 0, 112, 112, 'cubrir', 50, 50, 1);
-    caja.querySelector('button').onclick = () => elegir(i);
-    caja.querySelector('input').oninput = (ev) => { f.zoom = Number(ev.target.value); pintar(); };
-    return caja;
-  }));
+  tarjetas.forEach(({ caja, hueco }, i) => {
+    const lugar = lugares()[i];
+    caja.hidden = !lugar;
+    hueco.hidden = !lugar || !!foto(i).img;
+    if(!lugar) return;
+    const f = foto(i), [x, y, w, h] = lugar;
+    Object.assign(hueco.style, { left: x / ANCHO * 100 + '%', top: y / ALTO * 100 + '%',
+      width: w / ANCHO * 100 + '%', height: h / ALTO * 100 + '%' });
+    caja.querySelector('.toca span').textContent = f.img ? 'Cambiar…' : 'Elegir…';
+    caja.querySelector('.acercar').hidden = !f.img;
+    caja.querySelector('[data-zoom]').value = f.zoom;
+    const k = caja.querySelector('canvas').getContext('2d');
+    k.clearRect(0, 0, 112, 112);
+    if(f.img) dibujarFoto(k, f.img, 0, 0, 112, 112, 'cubrir', 50, 50, 1);
+  });
   const falta = faltan();
   for(const id of ['guardar', 'a_fotos', 'descargar', 'descargar_jpg']) $('#' + id).disabled = !!falta.length;
   $('#falta').textContent = falta.length
     ? `Falta${falta.length > 1 ? 'n las fotos ' : ' la foto '}${falta.map((i) => i + 1).join(', ').replace(/, (\d)$/, ' y $1')}.` : '';
-}
-
-let lugarElegido = null;
-function elegir(lugar){
-  lugarElegido = lugar;
-  $('#archivo').multiple = lugar === null;
-  /* Se vacía acá, para poder elegir dos veces la misma foto, y no apenas
-     llegan: hay teléfonos que al vaciarlo sueltan los archivos sin leer. */
-  $('#archivo').value = '';
-  $('#archivo').click();
 }
 
 /* ---------- mover las fotos sobre la placa ---------- */
@@ -333,7 +392,7 @@ lienzo.addEventListener('pointerdown', (ev) => {
   const [x, y] = enLienzo(ev);
   const i = fotoEn(x, y);
   if(i === null) return;
-  if(!foto(i).img) return;   // un hueco se llena al soltar, en el click
+  if(!foto(i).img) return;
   agarre = { i, x, y };
   try{ lienzo.setPointerCapture(ev.pointerId); }catch(e){}
 });
@@ -344,13 +403,6 @@ lienzo.addEventListener('pointermove', (ev) => {
   agarre.x = x; agarre.y = y;
 });
 for(const fin of ['pointerup', 'pointercancel']) lienzo.addEventListener(fin, () => { agarre = null; });
-
-/* Tocar un hueco abre las fotos. En el click y no al apoyar el dedo: los
-   teléfonos solo dejan abrirlas cuando el toque terminó. */
-lienzo.addEventListener('click', (ev) => {
-  const i = fotoEn(...enLienzo(ev));
-  if(i !== null && !foto(i).img) elegir(i);
-});
 
 /* Lo que sobra de la foto se reparte de 0 a 100, igual que en el editor. */
 function mover(i, dx, dy){
@@ -379,18 +431,13 @@ lienzo.addEventListener('wheel', (ev) => {
 /* ---------- controles ---------- */
 
 document.querySelectorAll('[data-diseno]').forEach((b) => {
-  b.onclick = () => { datos.diseno = Number(b.dataset.diseno); decir(''); pintarFotos(); pintar(); };
+  b.onclick = () => { datos.diseno = Number(b.dataset.diseno); decirFotos(''); pintarFotos(); pintar(); };
 });
-$('#elegir').onclick = () => elegir(null);
-$('#archivo').onchange = async (ev) => {
-  const archivos = [...ev.target.files];
-  if(archivos.length) await ponerFotos(archivos, lugarElegido);
-};
 document.addEventListener('dragover', (ev) => ev.preventDefault());
 document.addEventListener('drop', (ev) => {
   ev.preventDefault();
   if(!ev.dataTransfer.files.length) return;
-  ponerFotos(ev.dataTransfer.files, ev.target === lienzo && ev.dataTransfer.files.length === 1
+  ponerFotos([...ev.dataTransfer.files], $('#marco').contains(ev.target) && ev.dataTransfer.files.length === 1
     ? fotoEn(...enLienzo(ev)) : null);
 });
 

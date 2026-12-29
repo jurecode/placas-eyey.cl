@@ -1,0 +1,3 @@
+heic-to.js es heic-to 1.6.7, sin modificar (dist/csp/heic-to.js del paquete de npm).
+Convierte las fotos HEIC del iPhone en el navegador. Licencia: LGPL-3.0.
+https://www.npmjs.com/package/heic-to
